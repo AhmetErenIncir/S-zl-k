@@ -4,8 +4,6 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { WordNode, WordLink } from '@/lib/graph-types';
-import { truncateText } from '@/lib/text-utils';
-import { findOptimalTextPosition, TextBounds, getTextBounds } from '@/lib/graph-positioning';
 import { forceCollide, forceX, forceY } from 'd3-force-3d';
 
 // Dynamically import ForceGraph2D to avoid SSR issues
@@ -40,37 +38,11 @@ export function GraphCanvas({
   linkDistance = 80,
 }: GraphCanvasProps) {
   const fgRef = useRef<any>(null);
-  const usedTextPositionsRef = useRef<Map<string, TextBounds>>(new Map());
   const [currentZoom, setCurrentZoom] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isZooming, setIsZooming] = useState(false);
-  const zoomTimeoutRef = useRef<NodeJS.Timeout>();
-  // Helper: draw rounded rectangle with fallback for older Canvas typings
-  const drawRoundedRect = (
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    radius: number
-  ) => {
-    const anyCtx = ctx as any;
-    if (typeof anyCtx.roundRect === 'function') {
-      anyCtx.roundRect(x, y, width, height, radius);
-      return;
-    }
-    const r = Math.min(radius, width / 2, height / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + width - r, y);
-    ctx.arcTo(x + width, y, x + width, y + r, r);
-    ctx.lineTo(x + width, y + height - r);
-    ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
-    ctx.lineTo(x + r, y + height);
-    ctx.arcTo(x, y + height, x, y + height - r, r);
-    ctx.lineTo(x, y + r);
-    ctx.arcTo(x, y, x + r, y, r);
-  };
+  const zoomTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didInitialAutoReset = useRef(false);
 
   // Auto-zoom and center on center changes
   useEffect(() => {
@@ -86,6 +58,35 @@ export function GraphCanvas({
     }
   }, [centerId]); // Only trigger on centerId change
 
+  // Ensure proper layout on first render without needing manual "Sıfırla"
+  useEffect(() => {
+    if (didInitialAutoReset.current) return;
+    if (!fgRef.current) return;
+    if (!nodes || nodes.length === 0) return;
+
+    // Run once shortly after first nodes are present
+    const timer = setTimeout(() => {
+      if (!fgRef.current) return;
+
+      // Center and set a sensible zoom
+      fgRef.current.centerAt(0, 0, 600);
+      fgRef.current.zoom(1.2, 600);
+      setCurrentZoom(1.2);
+
+      // Reheat the simulation so nodes spread out
+      fgRef.current.d3ReheatSimulation?.();
+      const simulation = fgRef.current.d3Force;
+      if (simulation) {
+        if (typeof simulation.alpha === 'function') simulation.alpha(0.8);
+        if (typeof simulation.restart === 'function') simulation.restart();
+      }
+
+      didInitialAutoReset.current = true;
+    }, 150);
+
+    return () => clearTimeout(timer);
+  }, [nodes.length, width, height]);
+
   // Physics control
   useEffect(() => {
     if (fgRef.current && !isZooming) {
@@ -97,10 +98,6 @@ export function GraphCanvas({
     }
   }, [physicsEnabled, isZooming]);
 
-  // Clear text positions when nodes/center change significantly
-  useEffect(() => {
-    usedTextPositionsRef.current.clear();
-  }, [nodes.length, centerId]);
 
   // Custom node rendering function with smart text positioning
   const nodeCanvasObject = useCallback(
@@ -159,7 +156,6 @@ export function GraphCanvas({
       ctx.font = `${isCenter ? 'bold' : 'normal'} ${fontSize}px Inter, system-ui, sans-serif`;
 
       const textWidth = ctx.measureText(displayText).width;
-      const textHeight = fontSize;
 
       // Draw text directly on the node
       ctx.fillStyle = textColor;
@@ -168,7 +164,7 @@ export function GraphCanvas({
       
       // Use smaller font if text is too wide for node
       let finalFontSize = fontSize;
-      let finalText = displayText;
+      const finalText = displayText;
       
       // Adjust font size to fit text in node if needed
       if (textWidth > radius * 2.2) {
@@ -253,10 +249,10 @@ export function GraphCanvas({
   useEffect(() => {
     const api = fgRef.current;
     if (!api) return;
-    
+
     // Don't modify forces while zooming
     if (isZooming) return;
-    
+
     // Charge force - balanced for good clustering
     const charge = api.d3Force('charge');
     if (charge && typeof charge.strength === 'function') {
@@ -264,29 +260,56 @@ export function GraphCanvas({
       if (typeof charge.distanceMin === 'function') charge.distanceMin(40);
       if (typeof charge.distanceMax === 'function') charge.distanceMax(400);
     }
-    
+
     // Link force - maintain connection distances
     const link = api.d3Force('link');
     if (link) {
       if (typeof link.distance === 'function') link.distance(100); // Optimal distance
       if (typeof link.strength === 'function') link.strength(1); // Strong links to maintain structure
     }
-    
+
     // Collision force - prevent nodes from overlapping
     api.d3Force('collide', forceCollide((n: any) => {
       // Adjusted for larger nodes
       return n?.id === centerId ? 35 : 30;
     }).iterations(3));
-    
+
     // Center force - stronger to keep graph centered
     api.d3Force('x', forceX(0).strength(0.05));
     api.d3Force('y', forceY(0).strength(0.05));
-    
+
     // Reheat simulation to apply changes only if not zooming
     if (!isZooming) {
       api.d3ReheatSimulation?.();
     }
   }, [linkDistance, nodes.length, centerId, isZooming]);
+
+  // Auto-restart simulation when nodes first load to ensure proper distribution
+  useEffect(() => {
+    if (fgRef.current && nodes.length > 0 && physicsEnabled && centerId) {
+      // Small delay to ensure component is fully mounted and forces are configured
+      const timer = setTimeout(() => {
+        if (fgRef.current) {
+          // Force a fresh start of the simulation
+          fgRef.current.d3ReheatSimulation?.();
+
+          // Access the simulation directly to ensure it's properly initialized
+          const simulation = fgRef.current.d3Force;
+          if (simulation) {
+            // Set higher initial alpha for more active initial layout
+            if (typeof simulation.alpha === 'function') {
+              simulation.alpha(0.8); // Higher initial energy
+            }
+            if (typeof simulation.restart === 'function') {
+              simulation.restart();
+            }
+          }
+        }
+      }, 150); // Slightly longer delay to ensure all forces are set up
+
+      return () => clearTimeout(timer);
+    }
+  }, [centerId, physicsEnabled]); // Trigger on center change and physics state
 
   // Manual zoom controls
   const handleZoomIn = useCallback(() => {
@@ -307,7 +330,7 @@ export function GraphCanvas({
     setCurrentZoom(newZoom);
     
     // Resume physics after zoom if it was enabled
-    clearTimeout(zoomTimeoutRef.current);
+    if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
     zoomTimeoutRef.current = setTimeout(() => {
       setIsZooming(false);
       if (physicsEnabled) {
@@ -334,7 +357,7 @@ export function GraphCanvas({
     setCurrentZoom(newZoom);
     
     // Resume physics after zoom if it was enabled
-    clearTimeout(zoomTimeoutRef.current);
+    if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
     zoomTimeoutRef.current = setTimeout(() => {
       setIsZooming(false);
       if (physicsEnabled) {
@@ -360,7 +383,7 @@ export function GraphCanvas({
     setCurrentZoom(1);
     
     // Resume physics after zoom if it was enabled
-    clearTimeout(zoomTimeoutRef.current);
+    if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
     zoomTimeoutRef.current = setTimeout(() => {
       setIsZooming(false);
       if (physicsEnabled) {
@@ -397,7 +420,7 @@ export function GraphCanvas({
       setCurrentZoom(newZoom);
       
       // Resume physics after zoom if it was enabled
-      clearTimeout(zoomTimeoutRef.current);
+      if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
       zoomTimeoutRef.current = setTimeout(() => {
         setIsZooming(false);
         if (physicsEnabled && fgRef.current) {
@@ -411,7 +434,7 @@ export function GraphCanvas({
     
     return () => {
       container.removeEventListener('wheel', handleWheel);
-      clearTimeout(zoomTimeoutRef.current);
+      if (zoomTimeoutRef.current) clearTimeout(zoomTimeoutRef.current);
     };
   }, [currentZoom, physicsEnabled]);
 
@@ -440,8 +463,8 @@ export function GraphCanvas({
         width={width}
         height={height}
         backgroundColor="transparent"
-        onRenderFramePre={() => { 
-          if (physicsEnabled && !isZooming) usedTextPositionsRef.current.clear();
+        onRenderFramePre={() => {
+          // Frame pre-render callback
         }}
         nodeCanvasObject={nodeCanvasObject}
         nodePointerAreaPaint={nodePointerAreaPaint}
@@ -454,11 +477,11 @@ export function GraphCanvas({
         linkDirectionalParticleSpeed={0.004}
         linkDirectionalParticleWidth={2}
         linkDirectionalParticleColor={(_l) => 'rgba(59, 130, 246, 0.6)'}
-        d3VelocityDecay={0.5} // Quick stabilization
-        warmupTicks={20} // Fast initial positioning
-        cooldownTicks={50} // Quick settling
-        d3AlphaMin={0.01} // Stop simulation sooner
-        d3AlphaDecay={0.05} // Faster decay
+        d3VelocityDecay={0.4} // Slightly slower for better settling
+        warmupTicks={100} // More ticks for better initial layout
+        cooldownTicks={150} // More settling time
+        d3AlphaMin={0.005} // Let simulation run longer
+        d3AlphaDecay={0.02} // Slower decay for more stable layout
         enableNodeDrag={true}
         enableZoomInteraction={true}
         enablePanInteraction={true}
