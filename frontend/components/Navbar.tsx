@@ -8,7 +8,7 @@ import { createBrowserSupabaseClient } from "@/lib/supabaseBrowser"
 import { useRouter } from "next/navigation"
 
 export default function Navbar() {
-  const { session, user, isAdmin, refreshSession } = useAuth()
+  const { user, isAdmin, refreshSession } = useAuth()
   const router = useRouter()
 
   const handleLogout = async () => {
@@ -53,7 +53,7 @@ export default function Navbar() {
               <BookOpen className="h-8 w-8 text-blue-600 dark:text-blue-400" />
               <span className="ml-2 text-xl font-bold text-gray-900 dark:text-white">Sozluk</span>
             </Link>
-            {session ? (
+            {user ? (
               <div className="flex items-center space-x-2">
                 <User className="h-5 w-5 text-gray-600 dark:text-gray-300" />
                 <span className="text-sm text-gray-600 dark:text-gray-300">
