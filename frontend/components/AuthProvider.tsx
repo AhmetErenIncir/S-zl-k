@@ -17,6 +17,12 @@ export function AuthProvider({ children, session: initialSession }: { children: 
   const [user, setUser] = useState<Session['user'] | null>(null)
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
 
+  const clearAuthState = () => {
+    setSession(null)
+    setUser(null)
+    setIsAdmin(null)
+  }
+
   console.log('🔍 AuthProvider render - session:', !!session, 'user:', !!user, 'isAdmin:', isAdmin)
 
   useEffect(() => {
@@ -32,8 +38,7 @@ export function AuthProvider({ children, session: initialSession }: { children: 
           const { data: { user }, error: userError } = await supabase.auth.getUser()
           if (userError || !user) {
             console.warn('❌ Error getting user:', userError)
-            setUser(null)
-            setIsAdmin(null)
+            clearAuthState()
             return
           }
 
@@ -61,12 +66,11 @@ export function AuthProvider({ children, session: initialSession }: { children: 
           }
         } catch (err) {
           console.warn('💥 AuthProvider: Unexpected error:', err)
-          setIsAdmin(false)
+          clearAuthState()
         }
       } else {
         console.log('🚫 No session, clearing user data')
-        setUser(null)
-        setIsAdmin(null)
+        clearAuthState()
       }
     })
 
@@ -80,8 +84,7 @@ export function AuthProvider({ children, session: initialSession }: { children: 
           const { data: { user }, error: userError } = await supabase.auth.getUser()
           if (userError || !user) {
             console.warn('❌ Init: Error getting user:', userError)
-            setUser(null)
-            setIsAdmin(null)
+            clearAuthState()
             return
           }
           
@@ -110,6 +113,7 @@ export function AuthProvider({ children, session: initialSession }: { children: 
         }
       } catch (err) {
         console.warn('💥 AuthProvider:init: Error initializing auth:', err)
+        clearAuthState()
       }
     }
     
@@ -129,8 +133,7 @@ export function AuthProvider({ children, session: initialSession }: { children: 
         const { data: { user }, error: userError } = await supabase.auth.getUser()
         if (userError || !user) {
           console.warn('❌ Refresh: Error getting user:', userError)
-          setUser(null)
-          setIsAdmin(null)
+          clearAuthState()
           return
         }
         
@@ -154,11 +157,11 @@ export function AuthProvider({ children, session: initialSession }: { children: 
           setIsAdmin(data.is_admin === true)
         }
       } else {
-        setUser(null)
-        setIsAdmin(null)
+        clearAuthState()
       }
     } catch (err) {
       console.warn('💥 Error refreshing session:', err)
+      clearAuthState()
     }
   }
 

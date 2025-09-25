@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { useToast } from "@/components/ui/toast"
 import * as z from "zod"
@@ -12,7 +11,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { createBrowserSupabaseClient } from "@/lib/supabaseBrowser"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
+import { useAuth } from "@/components/AuthProvider"
 
 const formSchema = z.object({
   email: z.string().email(),
@@ -22,6 +22,8 @@ const formSchema = z.object({
 export default function Login() {
   const router = useRouter()
   const { showToast, ToastContainer } = useToast()
+  const { refreshSession } = useAuth()
+  const [isLoading, setIsLoading] = useState(false)
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -43,23 +45,39 @@ export default function Login() {
   }, [router])
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
-    const supabase = createBrowserSupabaseClient()
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: values.email,
-      password: values.password,
-    })
-    if (error) {
-      if (error.message === 'Invalid login credentials') {
-        showToast('E-posta veya şifre hatalı. Lütfen tekrar deneyin.', 'error')
-      } else if (error.message === 'Email not confirmed') {
-        showToast('E-posta adresinizi doğrulamanız gerekiyor. Lütfen e-postanızdaki bağlantıyı kontrol edin.', 'warning')
+    setIsLoading(true)
+    try {
+      const supabase = createBrowserSupabaseClient()
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: values.email,
+        password: values.password,
+      })
+
+      if (error) {
+        if (error.message === 'Invalid login credentials') {
+          showToast('E-posta veya şifre hatalı. Lütfen tekrar deneyin.', 'error')
+        } else if (error.message === 'Email not confirmed') {
+          showToast('E-posta adresinizi doğrulamanız gerekiyor. Lütfen e-postanızdaki bağlantıyı kontrol edin.', 'warning')
+        } else {
+          console.error('Error logging in:', error.message)
+          showToast(`Giriş yapılırken hata: ${error.message}`, 'error')
+        }
+      } else if (!data.session) {
+        showToast('Giriş başarılı ancak oturum oluşturulamadı. Lütfen tekrar deneyin.', 'warning')
       } else {
-        console.error('Error logging in:', error.message)
-        showToast(`Giriş yapılırken hata: ${error.message}`, 'error')
+        // Do not block on refreshSession here; AuthProvider listens to onAuthStateChange.
+        // Navigating immediately avoids UI freeze if profile fetch is slow or fails.
+        showToast('Başarıyla giriş yaptınız!', 'success')
+        router.push('/')
+        // Kick off a non-blocking refresh to sync context after navigation.
+        void refreshSession().catch(() => undefined)
       }
-    } else {
-      showToast('Başarıyla giriş yaptınız!', 'success')
-      router.push('/')
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Bilinmeyen bir hata oluştu.'
+      console.error('Unexpected error during login:', err)
+      showToast(`Giriş yapılırken beklenmeyen bir hata oluştu: ${message}`, 'error')
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -100,7 +118,9 @@ export default function Login() {
                   </FormItem>
                 )}
               />
-              <Button type="submit" className="w-full">Login</Button>
+              <Button type="submit" className="w-full" disabled={isLoading}>
+                {isLoading ? 'Giriş yapılıyor...' : 'Login'}
+              </Button>
             </form>
           </Form>
           <div className="mt-4 text-center">
