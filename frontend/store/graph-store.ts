@@ -100,18 +100,20 @@ function generateInitialPositions(
   // Always position center node at origin
   positions.set(centerNode, { x: 0, y: 0 });
   
-  // Arrange related nodes in a circle around center
-  const radius = 120; // Better spacing for larger nodes
+  // Arrange related nodes in a circle around center with some randomness
+  const radius = 150; // Increased spacing for better initial layout
   const angleStep = (2 * Math.PI) / Math.max(1, relatedNodes.length);
   
   relatedNodes.forEach((nodeId, index) => {
     const existing = existingNodes.get(nodeId);
-    // When center changes, reposition all nodes for better layout
+    // Always set positions for new nodes or when repositioning
     if (forceReposition || !existing || existing.x === undefined || existing.y === undefined) {
       const angle = index * angleStep - Math.PI / 2; // Start from top
+      // Add slight randomness to prevent perfect circle (looks more natural)
+      const jitter = (Math.random() - 0.5) * 20;
       positions.set(nodeId, {
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius
+        x: Math.cos(angle) * (radius + jitter),
+        y: Math.sin(angle) * (radius + jitter)
       });
     }
   });
@@ -190,9 +192,15 @@ function mergeGraphData(
         y: position.y,
       });
     } else {
-      // Update degree
+      // Update degree and position if needed
       const existingNode = nodeMap.get(normalizedRelated)!;
       existingNode.degree = (existingNode.degree || 0) + 1;
+      // Update position from initial positions if not set
+      const newPos = initialPositions.get(normalizedRelated);
+      if (newPos && (existingNode.x === undefined || existingNode.y === undefined)) {
+        existingNode.x = newPos.x;
+        existingNode.y = newPos.y;
+      }
     }
 
     // Add link if it doesn't exist

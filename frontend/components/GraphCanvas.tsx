@@ -64,28 +64,55 @@ export function GraphCanvas({
     if (!fgRef.current) return;
     if (!nodes || nodes.length === 0) return;
 
-    // Run once shortly after first nodes are present
     const timer = setTimeout(() => {
-      if (!fgRef.current) return;
+      try {
+        if (!fgRef.current) return;
 
-      // Center and set a sensible zoom
-      fgRef.current.centerAt(0, 0, 600);
-      fgRef.current.zoom(1.2, 600);
-      setCurrentZoom(1.2);
+        // If all node positions are near the origin, apply a radial layout
+        const graphApi = fgRef.current;
+        const data = graphApi.graphData ? graphApi.graphData() : null;
+        const gNodes: any[] = data?.nodes || [];
+        const needLayout = gNodes.every(n => Math.hypot(n.x || 0, n.y || 0) < 5);
 
-      // Reheat the simulation so nodes spread out
-      fgRef.current.d3ReheatSimulation?.();
-      const simulation = fgRef.current.d3Force;
-      if (simulation) {
-        if (typeof simulation.alpha === 'function') simulation.alpha(0.8);
-        if (typeof simulation.restart === 'function') simulation.restart();
+        if (needLayout && gNodes.length > 1) {
+          const centerIndex = gNodes.findIndex(n => n.id === centerId);
+          const others = gNodes.filter((_, i) => i !== centerIndex);
+          const radius = 150;
+          const step = (2 * Math.PI) / others.length;
+          others.forEach((n, idx) => {
+            const angle = idx * step - Math.PI / 2;
+            n.x = Math.cos(angle) * radius;
+            n.y = Math.sin(angle) * radius;
+            n.fx = n.x;
+            n.fy = n.y;
+          });
+        }
+
+        // Center and set a sensible initial zoom
+        graphApi.centerAt(0, 0, 400);
+        graphApi.zoom(1.0, 400);
+        setCurrentZoom(1.0);
+
+        if (graphApi.d3ReheatSimulation) graphApi.d3ReheatSimulation();
+        if (graphApi.refresh) graphApi.refresh();
+
+        // Release fixed positions shortly after so physics can refine layout
+        setTimeout(() => {
+          try {
+            const data2 = graphApi.graphData ? graphApi.graphData() : null;
+            const nodes2: any[] = data2?.nodes || [];
+            nodes2.forEach(n => { n.fx = undefined; n.fy = undefined; });
+          } catch {}
+        }, 250);
+
+        didInitialAutoReset.current = true;
+      } catch (e) {
+        console.warn('Initial layout pass skipped', e);
       }
-
-      didInitialAutoReset.current = true;
-    }, 150);
+    }, 100);
 
     return () => clearTimeout(timer);
-  }, [nodes.length, width, height]);
+  }, [nodes.length, width, height, centerId]);
 
   // Physics control
   useEffect(() => {
@@ -478,10 +505,10 @@ export function GraphCanvas({
         linkDirectionalParticleWidth={2}
         linkDirectionalParticleColor={(_l) => 'rgba(59, 130, 246, 0.6)'}
         d3VelocityDecay={0.4} // Slightly slower for better settling
-        warmupTicks={100} // More ticks for better initial layout
-        cooldownTicks={150} // More settling time
-        d3AlphaMin={0.005} // Let simulation run longer
-        d3AlphaDecay={0.02} // Slower decay for more stable layout
+        warmupTicks={0} // Disable warmup since we pre-position nodes
+        cooldownTicks={0} // Disable cooldown to start immediately 
+        d3AlphaMin={0.001} // Let simulation run longer for fine tuning
+        d3AlphaDecay={0.0228} // Slower decay for more stable layout
         enableNodeDrag={true}
         enableZoomInteraction={true}
         enablePanInteraction={true}
